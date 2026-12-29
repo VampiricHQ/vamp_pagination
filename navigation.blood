@@ -1,0 +1,38 @@
+namespace vamp_pagination
+
+pub struct Labels {
+    pub label: str = "Pagination"
+    pub previous: str = "Previous"
+    pub next: str = "Next"
+}
+
+/// Preserve only the filters the controller explicitly supplied. Replace our
+/// own key, even if the previous value was among the retained parameters.
+priv fn destination(path: str, key: str, value: str, keep: [(str, str)]) -> html.Url fails { html.Error } {
+    if path.contains("?") || path.contains("#") { fail .UnsafeUrl(path.clone()) }
+    let result = "$path?"
+    std.url.encode_component(mut result, key)
+    result = "$result="
+    std.url.encode_component(mut result, value)
+    for pair in keep {
+        if pair.0 == key { continue }
+        result = "$result&"
+        std.url.encode_component(mut result, pair.0)
+        result = "$result="
+        std.url.encode_component(mut result, pair.1)
+    }
+    html.Url.parse_local(result)?
+}
+
+pub fn navigation(links: Links, path: str, keep: [(str, str)] = [], labels: Labels = .{}) -> html.Html fails { html.Error } {
+    if links.previous is .None && links.next is .None { return html.Html.empty() }
+    let previous = if links.previous is .Some(value) {
+        let url = destination(path, links.key, value, keep)?
+        html.strict"<a rel=\"prev\" href=\"$url\">${labels.previous}</a>"?
+    } else { html.Html.empty() }
+    let next = if links.next is .Some(value) {
+        let url = destination(path, links.key, value, keep)?
+        html.strict"<a rel=\"next\" href=\"$url\">${labels.next}</a>"?
+    } else { html.Html.empty() }
+    html.strict"<nav aria-label=\"${labels.label}\">$previous $next</nav>"?
+}

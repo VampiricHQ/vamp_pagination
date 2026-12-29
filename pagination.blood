@@ -1,0 +1,105 @@
+namespace vamp_pagination
+
+@derive(Copy, Eq)
+pub enum PageError { Key, Duplicate, Size, Count, Page, Cursor, Rows }
+
+/// The next and previous values are decoded query parameters for one named list.
+pub struct Links {
+    pub key: str
+    pub previous: Option<str> = .None
+    pub next: Option<str> = .None
+}
+
+priv fn parameter(pairs: [(str, str)], key: str, limit: i64) -> Option<str> fails { PageError } {
+    if limit < 1 || limit > 100 { fail .Size }
+    if key.is_empty() || key.len() > 128 { fail .Key }
+    for i in 0..key.len() {
+        let byte = key.byte(i)
+        if !std.text.is_ascii_alnum(byte) && byte != '_' && byte != '-' { fail .Key }
+    }
+    let value: Option<str> = .None
+    for pair in pairs {
+        if pair.0 == key {
+            if value is .Some { fail .Duplicate }
+            value = .Some(pair.1.clone())
+        }
+    }
+    value
+}
+
+pub struct Options { pub key: str = "page", pub limit: i64 = 50 }
+
+pub struct Offset {
+    pub page: i64
+    pub pages: i64
+    pub limit: i64
+    pub offset: i64
+    pub links: Links
+}
+
+/// Only emit reachable links. Cap deep offsets like Vampiric's reader API.
+pub fn offset(pairs: [(str, str)], total: i64, options: Options = .{}) -> Offset fails { PageError } {
+    let key = options.key
+    let limit = options.limit
+    if total < 0 { fail .Count }
+    let page = 1i64
+    if parameter(pairs, key, limit)? is .Some(raw) {
+        page = raw.parse_i64() ?? fail PageError.Page
+        if page < 1 || raw != "$page" { fail .Page }
+    }
+    let pages = if total == 0 { 1 } else { 1 + (total - 1) / limit }
+    let last = 1 + 100_000 / limit
+    if page > pages || page > last { fail .Page }
+    let links = Links { key: key.clone() }
+    if page > 1 { links.previous = .Some("${page - 1}") }
+    if page < pages && page < last { links.next = .Some("${page + 1}") }
+    Offset { page, pages, limit, offset: (page - 1) * limit, links }
+}
+
+/// Both fields are untrusted, reversible text. Bind them as data in a scoped query.
+@derive(Eq)
+pub struct Cursor { pub value: str, pub id: str }
+
+pub struct Keyset {
+    pub after: Option<Cursor> = .None
+    pub fetch: i64
+    pub key: str
+}
+
+priv fn token(cursor: Cursor) -> str fails { PageError } {
+    if cursor.value.len() > 512 || cursor.id.is_empty() || cursor.id.len() > 128 { fail .Cursor }
+    if cursor.value.contains("\0") || cursor.id.contains("\0") { fail .Cursor }
+    "${std.enc.base64_str(cursor.value, .UrlNoPad)}.${std.enc.base64_str(cursor.id, .UrlNoPad)}"
+}
+
+priv fn decode(part: str) -> str fails { PageError } {
+    let bytes = std.enc.base64_decode_vec(part, .UrlNoPad) ?? fail PageError.Cursor
+    std.bytes.to_str(bytes) ?? fail PageError.Cursor
+}
+
+pub fn keyset(pairs: [(str, str)], options: Options = .{}) -> Keyset fails { PageError } {
+    let key = options.key
+    let limit = options.limit
+    let raw = parameter(pairs, key, limit)?
+    let window = Keyset { key: key.clone(), fetch: limit + 1 }
+    if raw is .Some(text) {
+        if text.len() > 855 { fail .Cursor }
+        let parts = text.split_once(".") ?? fail PageError.Cursor
+        let cursor = Cursor { value: decode(parts.before)?, id: decode(parts.after)? }
+        if token(cursor)? != text { fail .Cursor }
+        window.after = .Some(cursor)
+    }
+    window
+}
+
+/// Fetch exactly up to window.fetch rows. When a lookahead exists, resume after
+/// the last visible row and drop the lookahead before passing records to a view.
+pub fn finish<T>(window: Keyset, mut rows: Vec<T>, position: fn(T) -> Cursor) -> Links fails { PageError } {
+    if window.fetch < 2 || window.fetch > 101 || rows.len() > window.fetch.to_u64() { fail .Rows }
+    let links = Links { key: window.key.clone() }
+    if rows.len() == window.fetch.to_u64() {
+        links.next = .Some(token(position(rows[rows.len() - 2]))?)
+        rows.truncate(rows.len() - 1)
+    }
+    links
+}
