@@ -7,7 +7,7 @@ Blood 0.0.24 package for named Pagy-style lists. Use forward keysets for changin
 Run from a generated Vampiric app with Blood 0.0.24.
 
 ```sh
-blood pkg add github:maplepreneur/vamp_pagination@v0.0.1
+blood pkg add github:VampiricHQ/vamp_pagination@v0.0.1
 vamp check
 vamp test
 ```
