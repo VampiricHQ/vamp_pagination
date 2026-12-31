@@ -1,0 +1,5 @@
+namespace vamp_pagination.setup
+
+pub const SUMMARY: str = ""
+
+// The app supplies its ordering and query.
